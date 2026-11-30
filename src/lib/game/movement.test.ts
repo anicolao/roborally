@@ -1103,6 +1103,47 @@ describe('priority Program movement', () => {
     expect(optionDeck.discardPile).toContain('rear-laser');
   });
 
+  it('retains Fire Control locks when later damage adds ordinary locks', () => {
+    const config = riskyExchangeConfig('FIRE-CONTROL-DAMAGE');
+    const setup = deriveRaceSetup([
+      { uid: 'shooter', name: 'Shooter', robotId: 'axle' },
+      { uid: 'target', name: 'Target', robotId: 'cog' }
+    ], config);
+    const programming = createProgrammingState(setup, config);
+    const targetProgram = programming.players.find(({ uid }) => uid === 'target')!;
+    const lockedCard = card('rotate-left').id;
+    targetProgram.registers[0].cardId = lockedCard;
+    for (let index = 1; index < 5; index += 1) {
+      targetProgram.registers[index].cardId = PROGRAM_CARDS[index].id;
+    }
+    const robots = [
+      raceRobot({ uid: 'shooter', name: 'Shooter', x: 1, y: 6, facing: 'east',
+        options: [{ cardId: 'fire-control', spent: 0, storedProgramCardId: null }] }),
+      raceRobot({ uid: 'target', name: 'Target', x: 3, y: 6, damage: 3 })
+    ];
+    const decisionId = 'r3-laser-shooter-fire-control';
+    resolveLaserSnapshot(robots, 3, [], programming, [], undefined, {
+      [decisionId]: { decisionId, uid: 'shooter', choiceId: 'lock:1' }
+    });
+    expect(robots[1].lockedRegisters).toEqual([{ register: 1, cardId: lockedCard }]);
+
+    // YSMY7C: a later ordinary hit raised damage from three to four and erased R1.
+    robots[0].options = [];
+    for (let damage = 4; damage <= 9; damage += 1) {
+      resolveLaserSnapshot(robots, 4, [], programming, []);
+      const expectedRegisters = [...new Set([1, ...lockedRegisterNumbersForDamage(damage)])]
+        .sort((left, right) => left - right);
+      expect(robots[1].damage).toBe(damage);
+      expect(robots[1].lockedRegisters).toEqual(expectedRegisters.map(register => ({
+        register, cardId: targetProgram.registers[register - 1].cardId
+      })));
+    }
+    // Preserving locks on damage must not prevent destruction from clearing them.
+    resolveLaserSnapshot(robots, 5, [], programming, []);
+    expect(robots[1].status).not.toBe('active');
+    expect(robots[1].lockedRegisters).toEqual([]);
+  });
+
   it('uses Radio Control to replace every remaining target register', () => {
     const config = riskyExchangeConfig('RADIO-CONTROL');
     const setup = deriveRaceSetup(

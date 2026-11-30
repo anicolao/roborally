@@ -1292,23 +1292,24 @@ test("Mini Howitzer deals damage, pushes, and spends a shot", async ({
   }
 });
 
-test("Fire Control locks a named register instead of dealing damage", async ({
+test("Fire Control locks survive subsequent normal laser damage", async ({
   browser,
   page: host,
 }, testInfo) => {
+  const program = ["rotate-right", "rotate-left", "rotate-right", "rotate-left", "u-turn"] as const;
   const { guest, guestContext } = await createOptionRace(
     browser,
     host,
     testInfo,
     "fire-control",
-    "rotate-right",
+    program,
     undefined,
     true,
     undefined,
     "ram",
   );
   try {
-    await chooseProgram(host, "rotate-right");
+    await chooseProgram(host, program);
     await chooseStationaryProgram(guest);
 
     const decision = host.getByLabel("Option decision");
@@ -1336,6 +1337,29 @@ test("Fire Control locks a named register instead of dealing damage", async ({
         .getByRole("listitem")
         .filter({ hasText: "Grace" }),
     ).toContainText("0 Damage");
+    // Rotate back toward Grace in register 3, then choose ordinary laser damage.
+    let normalHits = 0;
+    for (let step = 0; step < 15; step += 1) {
+      const complete = host.getByRole("heading", { name: "Turn 1 complete" });
+      const normal = decision.getByRole("button", { name: "Deal normal damage" });
+      const hostDamage = host.getByLabel("Damage prevention choice").getByRole("button", { name: "Take this damage" });
+      const guestDamage = guest.getByLabel("Damage prevention choice").getByRole("button", { name: "Take this damage" });
+      await expect.poll(async () => (await complete.isVisible()) || (await normal.isVisible()) ||
+        (await hostDamage.isVisible()) || (await guestDamage.isVisible())).toBe(true);
+      if (await complete.isVisible()) break;
+      if (await normal.isVisible()) { await normal.click(); normalHits += 1; }
+      else if (await hostDamage.isVisible()) await hostDamage.click();
+      else await guestDamage.click();
+    }
+    expect(normalHits).toBeGreaterThan(0);
+    await expect(host.getByRole("heading", { name: "Turn 1 complete" })).toBeVisible();
+    for (const page of [host, guest]) {
+      await expect(page.locator(".full-resolution")).toContainText("Grace took one damage");
+      const target = page.getByRole("list", { name: "Robot Life and damage state" })
+        .getByRole("listitem").filter({ hasText: "Grace" });
+      await expect(target).toContainText("Locked R1");
+      await expect(target.getByLabel("Register 1 locked", { exact: true })).toBeVisible();
+    }
   } finally {
     await guestContext.close();
   }

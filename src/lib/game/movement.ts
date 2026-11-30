@@ -1268,7 +1268,12 @@ function synchronizeLockedRegisters(
 ) {
   const player = programming.players.find(({ uid }) => uid === robot.uid);
   if (robot.status !== 'active') return;
-  const expected = lockedRegisterNumbersForDamage(robot.damage);
+  // Taking damage can add locks, but must not remove locks imposed by Fire Control.
+  // Repairs, power-down, and destruction handle unlocking separately.
+  const expected = [...new Set([
+    ...robot.lockedRegisters.map(({ register }) => register),
+    ...lockedRegisterNumbersForDamage(robot.damage)
+  ])].sort((left, right) => left - right);
   robot.lockedRegisters = expected.flatMap((register) => {
     const retained = robot.lockedRegisters.find((locked) => locked.register === register);
     const programmedRegister = player?.registers[register - 1];
