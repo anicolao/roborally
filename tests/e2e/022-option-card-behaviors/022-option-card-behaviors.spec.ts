@@ -1292,23 +1292,27 @@ test("Mini Howitzer deals damage, pushes, and spends a shot", async ({
   }
 });
 
-test("Fire Control locks a named register instead of dealing damage", async ({
+test("Fire Control locks survive subsequent normal laser damage", async ({
   browser,
   page: host,
 }, testInfo) => {
+  const program = ["rotate-right", "rotate-left", "rotate-right", "rotate-left", "u-turn"] as const;
   const { guest, guestContext } = await createOptionRace(
     browser,
     host,
     testInfo,
     "fire-control",
-    "rotate-right",
+    program,
     undefined,
     true,
     undefined,
     "ram",
+    false,
+    false,
+    String(22 + testInfo.repeatEachIndex),
   );
   try {
-    await chooseProgram(host, "rotate-right");
+    await chooseProgram(host, program);
     await chooseStationaryProgram(guest);
 
     const decision = host.getByLabel("Option decision");
@@ -1336,6 +1340,48 @@ test("Fire Control locks a named register instead of dealing damage", async ({
         .getByRole("listitem")
         .filter({ hasText: "Grace" }),
     ).toContainText("0 Damage");
+    // Rotate back toward Grace in register 3, then choose ordinary laser damage.
+    let normalHits = 0;
+    const complete = host.getByRole("heading", { name: "Turn 1 complete" });
+    const choices = [
+      { window: decision, name: "Deal normal damage", normal: true },
+      { window: host.getByLabel("Damage prevention choice"), name: "Take this damage", normal: false },
+      { window: guest.getByLabel("Damage prevention choice"), name: "Take this damage", normal: false }
+    ];
+    for (let step = 0; step < 15; step += 1) {
+      let nextChoice = -1;
+      await expect.poll(async () => {
+        if (await complete.isVisible()) return true;
+        for (const [index, choice] of choices.entries()) {
+          const button = choice.window.getByRole("button", { name: choice.name });
+          if (await button.isVisible() && await button.isEnabled()) {
+            nextChoice = index;
+            return true;
+          }
+        }
+        return false;
+      }).toBe(true);
+      if (nextChoice === -1) break;
+      const choice = choices[nextChoice];
+      const decisionId = await choice.window.getAttribute("data-decision-id");
+      expect(decisionId).toBeTruthy();
+      await choice.window.getByRole("button", { name: choice.name }).click();
+      if (choice.normal) normalHits += 1;
+      // A click can finish before Firestore acknowledges the choice. Do not
+      // mistake that still-visible decision for another damage opportunity.
+      await Promise.all([host, guest].map(page =>
+        expect(page.locator(`[data-decision-id="${decisionId}"]`)).toHaveCount(0)
+      ));
+    }
+    expect(normalHits).toBeGreaterThan(0);
+    await expect(host.getByRole("heading", { name: "Turn 1 complete" })).toBeVisible();
+    for (const page of [host, guest]) {
+      await expect(page.locator(".full-resolution")).toContainText("Grace took one damage");
+      const target = page.getByRole("list", { name: "Robot Life and damage state" })
+        .getByRole("listitem").filter({ hasText: "Grace" });
+      await expect(target).toContainText("Locked R1");
+      await expect(target.getByLabel("Register 1 locked", { exact: true })).toBeVisible();
+    }
   } finally {
     await guestContext.close();
   }
