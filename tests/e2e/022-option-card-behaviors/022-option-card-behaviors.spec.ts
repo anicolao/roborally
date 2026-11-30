@@ -1307,6 +1307,9 @@ test("Fire Control locks survive subsequent normal laser damage", async ({
     true,
     undefined,
     "ram",
+    false,
+    false,
+    String(22 + testInfo.repeatEachIndex),
   );
   try {
     await chooseProgram(host, program);
@@ -1339,17 +1342,36 @@ test("Fire Control locks survive subsequent normal laser damage", async ({
     ).toContainText("0 Damage");
     // Rotate back toward Grace in register 3, then choose ordinary laser damage.
     let normalHits = 0;
+    const complete = host.getByRole("heading", { name: "Turn 1 complete" });
+    const choices = [
+      { window: decision, name: "Deal normal damage", normal: true },
+      { window: host.getByLabel("Damage prevention choice"), name: "Take this damage", normal: false },
+      { window: guest.getByLabel("Damage prevention choice"), name: "Take this damage", normal: false }
+    ];
     for (let step = 0; step < 15; step += 1) {
-      const complete = host.getByRole("heading", { name: "Turn 1 complete" });
-      const normal = decision.getByRole("button", { name: "Deal normal damage" });
-      const hostDamage = host.getByLabel("Damage prevention choice").getByRole("button", { name: "Take this damage" });
-      const guestDamage = guest.getByLabel("Damage prevention choice").getByRole("button", { name: "Take this damage" });
-      await expect.poll(async () => (await complete.isVisible()) || (await normal.isVisible()) ||
-        (await hostDamage.isVisible()) || (await guestDamage.isVisible())).toBe(true);
-      if (await complete.isVisible()) break;
-      if (await normal.isVisible()) { await normal.click(); normalHits += 1; }
-      else if (await hostDamage.isVisible()) await hostDamage.click();
-      else await guestDamage.click();
+      let nextChoice = -1;
+      await expect.poll(async () => {
+        if (await complete.isVisible()) return true;
+        for (const [index, choice] of choices.entries()) {
+          const button = choice.window.getByRole("button", { name: choice.name });
+          if (await button.isVisible() && await button.isEnabled()) {
+            nextChoice = index;
+            return true;
+          }
+        }
+        return false;
+      }).toBe(true);
+      if (nextChoice === -1) break;
+      const choice = choices[nextChoice];
+      const decisionId = await choice.window.getAttribute("data-decision-id");
+      expect(decisionId).toBeTruthy();
+      await choice.window.getByRole("button", { name: choice.name }).click();
+      if (choice.normal) normalHits += 1;
+      // A click can finish before Firestore acknowledges the choice. Do not
+      // mistake that still-visible decision for another damage opportunity.
+      await Promise.all([host, guest].map(page =>
+        expect(page.locator(`[data-decision-id="${decisionId}"]`)).toHaveCount(0)
+      ));
     }
     expect(normalHits).toBeGreaterThan(0);
     await expect(host.getByRole("heading", { name: "Turn 1 complete" })).toBeVisible();
